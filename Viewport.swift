@@ -50,11 +50,7 @@ func installViewMonitor(_ m: Model) {
     guard viewMonitor == nil else { return }
     viewMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify]) { e in
         guard let window = e.window, window == NSApp.mainWindow, window.attachedSheet == nil,
-              let content = window.contentView else { return e }
-        var p = content.convert(e.locationInWindow, from: nil)
-        if !content.isFlipped { p.y = content.bounds.height - p.y }
-        let s = CGPoint(x: p.x - m.canvasFrame.minX, y: p.y - m.canvasFrame.minY)
-        guard s.x >= 0, s.y >= 0, s.x <= m.canvasSize.width, s.y <= m.canvasSize.height else { return e }
+              let s = canvasPoint(e.locationInWindow, in: window, m) else { return e }
 
         if e.type == .magnify {
             m.setZoom(m.zoom * (1 + e.magnification), anchor: s)

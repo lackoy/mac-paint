@@ -147,6 +147,20 @@ final class Model: ObservableObject {
     @Published var zoom: CGFloat = 1
     @Published var pan = CGSize.zero
 
+    /// Space held: pointer movement draws (see Input.swift). Start/last are world points of the current stroke.
+    var hoverDrawing = false
+    var hoverStart: CGPoint?
+    var hoverLast: CGPoint?
+    /// Trackpad maps 1:1 onto the canvas (see Input.swift).
+    @Published var absoluteMode = false {
+        didSet {
+            NSApp.mainWindow?.contentView?.allowedTouchTypes = absoluteMode ? .indirect : []
+            touchPoint = nil
+        }
+    }
+    /// Finger position mapped onto the canvas view, while one finger touches the trackpad in absolute mode.
+    @Published var touchPoint: CGPoint?
+
     var isEditingText: Bool { textPos != nil }
 
     func pushUndo(_ snapshot: [Item]? = nil) {
@@ -418,6 +432,7 @@ struct ContentView: View {
     @ObservedObject var m: Model
     @FocusState private var textFocused: Bool
     @State private var showColors = false
+    @State private var dragStart: CGPoint?
 
     private let palette: [Color] = [.black, .gray, .red, .orange, .yellow, .green, .blue, .purple]
 
@@ -451,8 +466,16 @@ struct ContentView: View {
                     CanvasContent(items: m.items, current: m.current, origin: m.toWorld(.zero), scale: m.zoom)
                         .gesture(
                             DragGesture(minimumDistance: 0)
-                                .onChanged { m.dragChanged(start: m.toWorld($0.startLocation), loc: m.toWorld($0.location)) }
-                                .onEnded { m.dragEnded(loc: m.toWorld($0.location)) }
+                                .onChanged { v in
+                                    let p = m.pointer(v.location)
+                                    let start = dragStart ?? p
+                                    dragStart = start
+                                    m.dragChanged(start: m.toWorld(start), loc: m.toWorld(p))
+                                }
+                                .onEnded { v in
+                                    dragStart = nil
+                                    m.dragEnded(loc: m.toWorld(m.pointer(v.location)))
+                                }
                         )
                     if let i = m.selectedImage, let r = m.selectedImageRect {
                         imageDecorations(i, r)
@@ -486,6 +509,13 @@ struct ContentView: View {
                             .id("\(p.x),\(p.y)")
                             .offset(x: sp.x, y: sp.y)
                     }
+                    if m.absoluteMode, let p = m.touchPoint {
+                        Circle()
+                            .stroke(Color.accentColor, lineWidth: 1.5)
+                            .frame(width: 12, height: 12)
+                            .offset(x: p.x - 6, y: p.y - 6)
+                            .allowsHitTesting(false)
+                    }
                 }
                 .clipped()
                 .dropDestination(for: URL.self) { urls, loc in
@@ -494,6 +524,7 @@ struct ContentView: View {
                 .onAppear {
                     installBackspaceMonitor(m)
                     installViewMonitor(m)
+                    installDrawInputMonitor(m)
                 }
                 .onContinuousHover { phase in
                     switch phase {
@@ -620,6 +651,9 @@ struct ContentView: View {
 
             Spacer()
 
+            Toggle(isOn: $m.absoluteMode) { Image(systemName: "rectangle.and.hand.point.up.left") }
+                .toggleStyle(.button)
+                .help("트랙패드 절대 위치 (⇧⌘T)")
             Button { m.undo() } label: { Image(systemName: "arrow.uturn.backward") }.help("실행 취소 (⌘Z)")
             Button { m.redo() } label: { Image(systemName: "arrow.uturn.forward") }.help("다시 실행 (⇧⌘Z)")
             Button { m.clear() } label: { Image(systemName: "trash") }.help("모두 지우기 (⌘⌫)")
@@ -691,6 +725,9 @@ struct PaintApp: App {
                 Button("확대") { m.zoomIn() }.keyboardShortcut("=")
                 Button("축소") { m.zoomOut() }.keyboardShortcut("-")
                 Button("실제 크기 (100%)") { m.resetZoom() }.keyboardShortcut("0")
+                Divider()
+                Toggle("트랙패드 절대 위치", isOn: $m.absoluteMode)
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
                 Divider()
             }
             CommandMenu("이미지") {
